@@ -35,10 +35,24 @@ DB_PATH = os.getenv("REMINDER_DB_PATH") or os.path.join(BASE_DIR, "reminder_bot.
 def init_db():
     # A configured volume path must already exist and hold the restored DB.
     # SQLite would otherwise silently create a new empty database.
-    if os.getenv("REMINDER_DB_PATH") and (
-        not os.path.isfile(DB_PATH) or os.path.getsize(DB_PATH) == 0
-    ):
-        raise RuntimeError("Configured reminder database was not restored")
+    if os.getenv("REMINDER_DB_PATH"):
+        mount = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
+        mounted = False
+        if mount:
+            try:
+                with open("/proc/self/mountinfo", encoding="utf-8") as entries:
+                    mounted = any(
+                        len(line.split()) > 4 and line.split()[4] == os.path.realpath(mount)
+                        for line in entries
+                    )
+            except OSError:
+                mounted = os.path.ismount(mount)
+        if not mounted or os.path.realpath(os.path.dirname(DB_PATH)) != os.path.realpath(mount):
+            raise RuntimeError("Configured reminder volume is not mounted")
+        if not os.path.exists(DB_PATH) and os.getenv("REMINDER_DB_BOOTSTRAP") != "1":
+            raise RuntimeError("Configured reminder database was not restored")
+        if os.path.exists(DB_PATH) and not os.path.getsize(DB_PATH):
+            raise RuntimeError("Configured reminder database file is empty")
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     cur.execute(
@@ -552,6 +566,25 @@ def main():
     offset = None
     next_summary_time = next_10_msk()
 
+    if os.getenv("REMINDER_DB_PATH"):
+        print("Persistent reminder database initialized", flush=True)
+    agenda_chat_id = os.getenv("AGENDA_CHAT_ID")
+    if agenda_chat_id:
+        try:
+            me = tg_request("getMe", timeout=5)
+            if me.get("username", "").lower() == "reminder_hrlabot":
+                membership = tg_request("getChatMember", params={
+                    "chat_id": int(agenda_chat_id), "user_id": me["id"]
+                }, timeout=5)
+                role = membership.get("status", "")
+                permitted = role in ("administrator", "creator") or (
+                    role in ("member", "restricted") and me.get("can_read_all_group_messages") is True
+                )
+                print(f"Agenda source diagnostic: ordinary_messages={permitted}", flush=True)
+            else:
+                print("Agenda source diagnostic: bot identity mismatch", flush=True)
+        except Exception:
+            print("Agenda source diagnostic: could not verify group permissions", flush=True)
     print("Бот запущен.")
     while True:
         try:
