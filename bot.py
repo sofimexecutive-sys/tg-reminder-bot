@@ -568,6 +568,7 @@ def main():
 
     if os.getenv("REMINDER_DB_PATH"):
         print("Persistent reminder database initialized", flush=True)
+    permitted = False
     agenda_chat_id = os.getenv("AGENDA_CHAT_ID")
     if agenda_chat_id:
         try:
@@ -585,6 +586,13 @@ def main():
                 print("Agenda source diagnostic: bot identity mismatch", flush=True)
         except Exception:
             print("Agenda source diagnostic: could not verify group permissions", flush=True)
+    agenda = None
+    if os.getenv("AGENDA_CAPTURE_ENABLE") == "1" and permitted:
+        try:
+            from agenda_capture import AgendaWorker
+            agenda = AgendaWorker()
+        except Exception as exc:
+            print(f"Agenda capture initialization failed: {type(exc).__name__}", flush=True)
     print("Бот запущен.")
     while True:
         try:
@@ -606,6 +614,9 @@ def main():
                 "message_reaction_count",
             ]
 
+            if agenda:
+                allowed_updates.append("edited_message")
+
             params = {
                 "timeout": 30,
                 # Telegram ждёт JSON-строку с массивом типов апдейтов
@@ -617,6 +628,11 @@ def main():
             result = tg_request("getUpdates", params=params, timeout=35)
             for upd in result:
                 offset = upd["update_id"] + 1
+                if agenda:
+                    try:
+                        agenda.submit(upd)
+                    except Exception:
+                        print("Agenda update skipped: parsing failed", flush=True)
                 try:
                     handle_update(upd)
                 except Exception as e:
