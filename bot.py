@@ -27,10 +27,18 @@ API_URL = f"https://api.telegram.org/bot{BOT_TOKEN}"
 # ---------- База данных ----------
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DB_PATH = os.path.join(BASE_DIR, "reminder_bot.db")
+# Default stays unchanged. Set REMINDER_DB_PATH only after restoring the
+# verified backup on a mounted persistent volume.
+DB_PATH = os.getenv("REMINDER_DB_PATH") or os.path.join(BASE_DIR, "reminder_bot.db")
 
 
 def init_db():
+    # A configured volume path must already exist and hold the restored DB.
+    # SQLite would otherwise silently create a new empty database.
+    if os.getenv("REMINDER_DB_PATH") and (
+        not os.path.isfile(DB_PATH) or os.path.getsize(DB_PATH) == 0
+    ):
+        raise RuntimeError("Configured reminder database was not restored")
     conn = sqlite3.connect(DB_PATH)
     cur = conn.cursor()
     cur.execute(
